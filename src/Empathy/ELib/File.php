@@ -388,18 +388,23 @@ class File
     /** @phpstan-impure */
     public function upload(): void
     {
-        if (
-            !isset($_FILES['file']['name'], $_FILES['file']['error'])
-            || $_FILES['file']['name'] === ''
-            || $_FILES['file']['error'] === 1
-        ) {
-            $this->error .= 'Problem uploading file. Empty file?';
+        if (!isset($_FILES['file']) || !is_array($_FILES['file'])) {
+            $this->error .= 'Problem uploading file. No file received.';
+
+            return;
+        }
+
+        $uploadError = (int) ($_FILES['file']['error'] ?? UPLOAD_ERR_NO_FILE);
+        $originalName = (string) ($_FILES['file']['name'] ?? '');
+
+        if ($uploadError !== UPLOAD_ERR_OK || $originalName === '') {
+            $this->error .= $this->uploadErrorMessage($uploadError, $originalName);
 
             return;
         }
 
         // Client "name" can include paths or odd characters — never trust it on disk.
-        $originalName = basename(str_replace("\0", '', (string) $_FILES['file']['name']));
+        $originalName = basename(str_replace("\0", '', $originalName));
         $name_array = explode('.', $originalName);
         $size = count($name_array);
         $ext = strtolower((string) $name_array[$size - 1]);
@@ -536,6 +541,23 @@ class File
             'webp' => function_exists('imagecreatefromwebp') && function_exists('imagewebp'),
             'avif' => function_exists('imagecreatefromavif') && function_exists('imageavif'),
             default => function_exists('imagecreatefromjpeg') && function_exists('imagejpeg'),
+        };
+    }
+
+    private function uploadErrorMessage(int $code, string $name): string
+    {
+        return match ($code) {
+            UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'Problem uploading file. File exceeds the server size limit'
+                .' (upload_max_filesize='.ini_get('upload_max_filesize')
+                .', post_max_size='.ini_get('post_max_size').').',
+            UPLOAD_ERR_PARTIAL => 'Problem uploading file. Upload was interrupted.',
+            UPLOAD_ERR_NO_FILE => 'Problem uploading file. Empty file?',
+            UPLOAD_ERR_NO_TMP_DIR => 'Problem uploading file. Missing temporary folder.',
+            UPLOAD_ERR_CANT_WRITE => 'Problem uploading file. Failed to write to disk.',
+            UPLOAD_ERR_EXTENSION => 'Problem uploading file. Blocked by a PHP extension.',
+            default => $name === ''
+                ? 'Problem uploading file. Empty file?'
+                : 'Problem uploading file. Upload error code '.$code.'.',
         };
     }
 

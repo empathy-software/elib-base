@@ -2,6 +2,13 @@
 # Changelog
 
 
+## [4.2.16] = 2026-11-29
+
+### Fixed
+
+- Upload errors: report real PHP upload failures (e.g. file exceeds `upload_max_filesize`) instead of always saying “Empty file?”
+
+
 ## [4.2.15] = 2026-11-29
 
 ### Fixed
