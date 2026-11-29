@@ -22,7 +22,7 @@ if (defined('MVC_TEST_MODE')) {
 
 class File
 {
-    /** @var array<string, string> extension (lower) → mime */
+    /** @var array<string, string> extension (lower) → mime (GD-native formats) */
     private const ALLOWED_TYPES = [
         'jpg' => 'image/jpeg',
         'jpeg' => 'image/jpeg',
@@ -30,6 +30,16 @@ class File
         'gif' => 'image/gif',
         'webp' => 'image/webp',
         'avif' => 'image/avif',
+    ];
+
+    /**
+     * HEIC/HEIF are accepted on upload then converted to JPEG via Imagick.
+     *
+     * @var array<string, list<string>> extension → allowed mime(s)
+     */
+    private const HEIC_TYPES = [
+        'heic' => ['image/heic', 'image/heif'],
+        'heif' => ['image/heic', 'image/heif'],
     ];
 
     /** @var array<string, string> mime → format key */
@@ -65,7 +75,7 @@ class File
 
     public string $gallery = '';
 
-    /** Detected / declared image format: jpeg|png|gif|webp|avif */
+    /** Detected / declared image format: jpeg|png|gif|webp|avif (HEIC becomes jpeg) */
     private string $format = 'jpeg';
 
     private int $fs_depth = 0;
@@ -104,7 +114,7 @@ class File
     /** Extensions accepted by {@see upload()} (lowercase, no dots). */
     public static function allowedExtensions(): array
     {
-        return array_keys(self::ALLOWED_TYPES);
+        return array_keys(self::ALLOWED_TYPES + self::HEIC_TYPES);
     }
 
     /**
@@ -354,11 +364,20 @@ class File
             return 'application/octet-stream';
         }
         $imgInfo = @getimagesize($tmp);
-        if ($imgInfo === false) {
-            return 'application/octet-stream';
+        if ($imgInfo !== false) {
+            return $imgInfo['mime'];
         }
 
-        return $imgInfo['mime'];
+        // HEIC/HEIF: getimagesize often fails; finfo still reports the mime.
+        if (class_exists(\finfo::class)) {
+            $finfo = new \finfo(FILEINFO_MIME_TYPE);
+            $mime = $finfo->file($tmp);
+            if (is_string($mime) && $mime !== '') {
+                return $mime;
+            }
+        }
+
+        return 'application/octet-stream';
     }
 
     /** @phpstan-impure */
@@ -379,27 +398,45 @@ class File
         $name_array = explode('.', $originalName);
         $size = count($name_array);
         $ext = strtolower((string) $name_array[$size - 1]);
+        $isHeic = isset(self::HEIC_TYPES[$ext]);
 
-        if (!isset(self::ALLOWED_TYPES[$ext])) {
-            $this->error .= 'Invalid file format.';
+        if ($isHeic) {
+            if (!$this->imagickSupportsHeic()) {
+                $this->error .= 'Invalid file format.';
 
-            return;
+                return;
+            }
+            $mimeType = $this->getMimeType();
+            if (!in_array($mimeType, self::HEIC_TYPES[$ext], true)) {
+                $this->error .= 'Invalid file format.';
+
+                return;
+            }
+            $this->format = 'jpeg';
+            $diskExt = 'jpg';
+        } else {
+            if (!isset(self::ALLOWED_TYPES[$ext])) {
+                $this->error .= 'Invalid file format.';
+
+                return;
+            }
+
+            if (!$this->gdSupportsFormat(self::formatFromExt($ext))) {
+                $this->error .= 'Invalid file format.';
+
+                return;
+            }
+
+            $mimeType = $this->getMimeType();
+            if (self::ALLOWED_TYPES[$ext] !== $mimeType) {
+                $this->error .= 'Invalid file format.';
+
+                return;
+            }
+
+            $this->format = self::formatFromExt($ext);
+            $diskExt = $ext;
         }
-
-        if (!$this->gdSupportsFormat(self::formatFromExt($ext))) {
-            $this->error .= 'Invalid file format.';
-
-            return;
-        }
-
-        $mimeType = $this->getMimeType();
-        if (self::ALLOWED_TYPES[$ext] !== $mimeType) {
-            $this->error .= 'Invalid file format.';
-
-            return;
-        }
-
-        $this->format = self::formatFromExt($ext);
 
         if ($size > 2) {
             $name = implode('.', array_slice($name_array, 0, -1));
@@ -409,14 +446,22 @@ class File
         $name = self::slugifyBasename($name);
 
         // Keep on-disk extension lowercase for consistency (JPG → jpg).
-        $this->target = $this->target_dir.$name.'.'.$ext;
+        $this->target = $this->target_dir.$name.'.'.$diskExt;
         $i = 1;
         while (file_exists($this->target)) {
-            $this->target = $this->target_dir.$name.'_'.$i++.'.'.$ext;
+            $this->target = $this->target_dir.$name.'_'.$i++.'.'.$diskExt;
         }
         $this->filename = substr($this->target, strlen($this->target_dir));
 
-        if (!move_uploaded_file($_FILES['file']['tmp_name'], $this->target)) {
+        $tmp = (string) $_FILES['file']['tmp_name'];
+        if ($isHeic) {
+            if (!$this->convertHeicToJpeg($tmp, $this->target)) {
+                $this->error .= 'Internal error';
+                @unlink($this->target);
+                $this->filename = '';
+                $this->target = '';
+            }
+        } elseif (!move_uploaded_file($tmp, $this->target)) {
             $this->error .= 'Internal error';
         }
     }
@@ -487,6 +532,50 @@ class File
             'avif' => function_exists('imagecreatefromavif') && function_exists('imageavif'),
             default => function_exists('imagecreatefromjpeg') && function_exists('imagejpeg'),
         };
+    }
+
+    private function imagickSupportsHeic(): bool
+    {
+        if (!extension_loaded('imagick') || !class_exists(\Imagick::class)) {
+            return false;
+        }
+
+        try {
+            $formats = array_map('strtoupper', \Imagick::queryFormats('HEIC'));
+
+            return in_array('HEIC', $formats, true);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Convert an uploaded HEIC/HEIF file to JPEG at $dest (first frame only).
+     */
+    private function convertHeicToJpeg(string $source, string $dest): bool
+    {
+        if (!$this->imagickSupportsHeic()) {
+            return false;
+        }
+
+        try {
+            $im = new \Imagick();
+            $im->readImage($source);
+            $im->setIteratorIndex(0);
+            $frame = $im->getImage();
+            $im->clear();
+            $im->destroy();
+
+            $frame->setImageFormat('jpeg');
+            $frame->setImageCompressionQuality($this->quality);
+            $ok = $frame->writeImage($dest);
+            $frame->clear();
+            $frame->destroy();
+
+            return $ok;
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     private function writeImage(\GdImage $img, string $path, int $quality): void

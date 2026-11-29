@@ -2,6 +2,17 @@
 # Changelog
 
 
+## [4.2.14] = 2026-11-29
+
+### Added
+
+- Accept **HEIC/HEIF** uploads; convert to JPEG via Imagick (first frame) then use the normal GD derivative pipeline
+
+### Changed
+
+- `File::getMimeType()` falls back to `finfo` when `getimagesize` fails (needed for HEIC)
+
+
 ## [4.2.13] = 2026-11-29
 
 ### Added

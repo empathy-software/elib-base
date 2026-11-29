@@ -242,7 +242,7 @@ describe('ELib File', function () {
     });
 
     test('allowedExtensions lists raster formats', function () {
-        expect(File::allowedExtensions())->toContain('jpg', 'png', 'gif', 'webp', 'avif');
+        expect(File::allowedExtensions())->toContain('jpg', 'png', 'gif', 'webp', 'avif', 'heic', 'heif');
     });
 
     test('slugifyBasename strips unsafe characters', function () {
@@ -268,6 +268,41 @@ describe('ELib File', function () {
         expect($file->filename)->toBe('veil_2026_script.jpg');
         expect(file_exists($this->uploadsDir.'/'.$file->filename))->toBeTrue();
         expect($file->remove([$file->filename]))->toBe(1);
+    });
+
+    test('upload heic converts to jpeg', function () {
+        if (!extension_loaded('imagick') || !in_array('HEIC', Imagick::queryFormats('HEIC'), true)) {
+            $this->markTestSkipped('Imagick HEIC not available');
+        }
+
+        $heicPath = $this->uploadsDir.'/fixture.heic';
+        $im = new Imagick();
+        $im->newImage(40, 30, new ImagickPixel('red'));
+        $im->setImageFormat('heic');
+        $im->writeImage($heicPath);
+        $im->destroy();
+
+        $_FILES['file'] = [
+            'name' => 'iphone photo.heic',
+            'type' => 'image/heic',
+            'tmp_name' => $heicPath,
+            'error' => 0,
+            'size' => filesize($heicPath),
+        ];
+
+        $file = new File('', false, []);
+        $file->upload();
+        expect($file->getError())->toBe('');
+        expect($file->filename)->toBe('iphone_photo.jpg');
+        expect($file->getFormat())->toBe('jpeg');
+        expect(file_exists($this->uploadsDir.'/'.$file->filename))->toBeTrue();
+
+        $file->create();
+        expect($file->getDimensions()[0])->toBeGreaterThan(0);
+        $file->makeDerived('tn', 20, 20);
+        $file->destroy($file->orig);
+        expect(file_exists($this->uploadsDir.'/tn_'.$file->filename))->toBeTrue();
+        expect($file->remove([$file->filename]))->toBe(2);
     });
 
 });
