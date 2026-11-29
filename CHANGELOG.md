@@ -2,6 +2,14 @@
 # Changelog
 
 
+## [4.2.15] = 2026-11-29
+
+### Fixed
+
+- HEIC upload detection: accept `heic-sequence` / `octet-stream` when Imagick identifies HEIC/HEIF; treat HEIF format as supported
+- Clearer error when Imagick/libheif is missing (`HEIC uploads require Imagick with HEIF/libheif support.`)
+
+
 ## [4.2.14] = 2026-11-29
 
 ### Added

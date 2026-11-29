@@ -35,11 +35,16 @@ class File
     /**
      * HEIC/HEIF are accepted on upload then converted to JPEG via Imagick.
      *
-     * @var array<string, list<string>> extension → allowed mime(s)
+     * @var list<string>
      */
-    private const HEIC_TYPES = [
-        'heic' => ['image/heic', 'image/heif'],
-        'heif' => ['image/heic', 'image/heif'],
+    private const HEIC_EXTS = ['heic', 'heif'];
+
+    /** @var list<string> */
+    private const HEIC_MIMES = [
+        'image/heic',
+        'image/heif',
+        'image/heic-sequence',
+        'image/heif-sequence',
     ];
 
     /** @var array<string, string> mime → format key */
@@ -114,7 +119,7 @@ class File
     /** Extensions accepted by {@see upload()} (lowercase, no dots). */
     public static function allowedExtensions(): array
     {
-        return array_keys(self::ALLOWED_TYPES + self::HEIC_TYPES);
+        return array_merge(array_keys(self::ALLOWED_TYPES), self::HEIC_EXTS);
     }
 
     /**
@@ -398,16 +403,16 @@ class File
         $name_array = explode('.', $originalName);
         $size = count($name_array);
         $ext = strtolower((string) $name_array[$size - 1]);
-        $isHeic = isset(self::HEIC_TYPES[$ext]);
+        $isHeic = in_array($ext, self::HEIC_EXTS, true);
 
         if ($isHeic) {
             if (!$this->imagickSupportsHeic()) {
-                $this->error .= 'Invalid file format.';
+                $this->error .= 'HEIC uploads require Imagick with HEIF/libheif support.';
 
                 return;
             }
             $mimeType = $this->getMimeType();
-            if (!in_array($mimeType, self::HEIC_TYPES[$ext], true)) {
+            if (!$this->isHeicPayload((string) $_FILES['file']['tmp_name'], $mimeType)) {
                 $this->error .= 'Invalid file format.';
 
                 return;
@@ -541,9 +546,46 @@ class File
         }
 
         try {
-            $formats = array_map('strtoupper', \Imagick::queryFormats('HEIC'));
+            $formats = array_map(
+                'strtoupper',
+                array_merge(
+                    \Imagick::queryFormats('HEIC'),
+                    \Imagick::queryFormats('HEIF')
+                )
+            );
 
-            return in_array('HEIC', $formats, true);
+            return in_array('HEIC', $formats, true) || in_array('HEIF', $formats, true);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Confirm payload is HEIC/HEIF via mime and/or Imagick identify.
+     * Some hosts report application/octet-stream for .heic uploads.
+     */
+    private function isHeicPayload(string $path, string $mime): bool
+    {
+        if (in_array($mime, self::HEIC_MIMES, true)) {
+            return true;
+        }
+
+        if ($mime !== 'application/octet-stream' && $mime !== '') {
+            return false;
+        }
+
+        if (!$this->imagickSupportsHeic()) {
+            return false;
+        }
+
+        try {
+            $im = new \Imagick();
+            $im->pingImage($path);
+            $fmt = strtoupper($im->getImageFormat());
+            $im->clear();
+            $im->destroy();
+
+            return in_array($fmt, ['HEIC', 'HEIF'], true);
         } catch (\Throwable) {
             return false;
         }
@@ -565,6 +607,13 @@ class File
             $frame = $im->getImage();
             $im->clear();
             $im->destroy();
+
+            // Flatten onto white — HEIC often has no useful alpha for JPEG.
+            if ($frame->getImageAlphaChannel()) {
+                $frame->setImageBackgroundColor(new \ImagickPixel('white'));
+                $frame->setImageAlphaChannel(\Imagick::ALPHACHANNEL_REMOVE);
+                $frame = $frame->mergeImageLayers(\Imagick::LAYERMETHOD_FLATTEN);
+            }
 
             $frame->setImageFormat('jpeg');
             $frame->setImageCompressionQuality($this->quality);
