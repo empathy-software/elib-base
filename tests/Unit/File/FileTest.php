@@ -3,51 +3,246 @@
 declare(strict_types=1);
 
 use Empathy\ELib\File;
+use Empathy\ELib\File\Image;
 use Empathy\MVC\Config;
 
-describe('ELib File', function () {
-    beforeEach(function () {
-        $base = dirname(__DIR__, 3);
+beforeEach(function () {
+    $docRoot = sys_get_temp_dir().'/elib-base-file-test';
+    $uploadsDir = $docRoot.'/public_html/uploads';
+    if (is_dir($uploadsDir)) {
+        foreach (glob($uploadsDir.'/*') ?: [] as $f) {
+            @unlink($f);
+        }
+    } else {
+        mkdir($uploadsDir, 0777, true);
+    }
 
-        $_FILES = [
-            'file' => [
-                'name' => 'test.jpg',
-                'type' => 'image/jpeg',
-                'size' => 542,
-                'tmp_name' => $base.'/tests/empathy.jpg',
-                'error' => 0,
-            ],
+    $this->jpegPath = realpath(__DIR__.'/../../empathy.jpg');
+    $this->uploadsDir = $uploadsDir;
+
+    $this->pngPath = $uploadsDir.'/fixture.png';
+    $png = imagecreatetruecolor(40, 30);
+    imagesavealpha($png, true);
+    $transparent = imagecolorallocatealpha($png, 0, 0, 0, 127);
+    imagefill($png, 0, 0, $transparent);
+    imagepng($png, $this->pngPath);
+    imagedestroy($png);
+
+    $this->gifPath = $uploadsDir.'/fixture.gif';
+    $gif = imagecreatetruecolor(40, 30);
+    $bg = imagecolorallocate($gif, 0, 255, 0);
+    imagefill($gif, 0, 0, $bg);
+    imagecolortransparent($gif, $bg);
+    imagegif($gif, $this->gifPath);
+    imagedestroy($gif);
+
+    $this->webpPath = $uploadsDir.'/fixture.webp';
+    $webp = imagecreatetruecolor(40, 30);
+    imagesavealpha($webp, true);
+    $wTransparent = imagecolorallocatealpha($webp, 0, 0, 0, 127);
+    imagefill($webp, 0, 0, $wTransparent);
+    imagewebp($webp, $this->webpPath, 80);
+    imagedestroy($webp);
+
+    if (function_exists('imageavif')) {
+        $this->avifPath = $uploadsDir.'/fixture.avif';
+        $avif = imagecreatetruecolor(40, 30);
+        imagesavealpha($avif, true);
+        $aTransparent = imagecolorallocatealpha($avif, 0, 0, 0, 127);
+        imagefill($avif, 0, 0, $aTransparent);
+        imageavif($avif, $this->avifPath, 80);
+        imagedestroy($avif);
+    } else {
+        $this->avifPath = null;
+    }
+
+    Config::store('DOC_ROOT', $docRoot);
+});
+
+afterEach(function () {
+    unset($_FILES['file']);
+});
+
+describe('ELib File', function () {
+
+    test('upload jpeg', function () {
+        $_FILES['file'] = [
+            'name' => 'empathy.jpg',
+            'type' => 'image/jpeg',
+            'tmp_name' => $this->jpegPath,
+            'error' => 0,
+            'size' => filesize($this->jpegPath),
         ];
 
-        $fakeDocRoot = $base.'/tests/tmp';
-        $uploadsDir = $fakeDocRoot.'/public_html/uploads';
-        if (! is_dir($uploadsDir)) {
-            mkdir($uploadsDir, 0777, true);
-        }
-        Config::store('DOC_ROOT', $fakeDocRoot);
-    });
-
-    test('upload', function () {
         $file = new File('', false, []);
         $file->upload();
         expect($file->getError())->toBe('');
         expect($file->remove([$file->filename]))->toBe(1);
     });
 
-    test('derived', function () {
-        $file = new File('', false, []);
-        $file->upload();
-        $deriv = [
-            ['l_', 800, 600],
-            ['tn_', 200, 200],
-            ['mid_', 500, 500],
+    test('upload png', function () {
+        $_FILES['file'] = [
+            'name' => 'fixture.png',
+            'type' => 'image/png',
+            'tmp_name' => $this->pngPath,
+            'error' => 0,
+            'size' => filesize($this->pngPath),
         ];
 
-        $file->create();
-        foreach ($deriv as $item) {
-            $file->makeDerived($item[0], $item[1], $item[2]);
-        }
-        $file->destroy();
-        expect($file->remove([$file->filename]))->toBe(4);
+        $file = new File('', false, []);
+        $file->upload();
+        expect($file->getError())->toBe('');
+        expect($file->filename)->toEndWith('.png');
+        expect($file->remove([$file->filename]))->toBe(1);
     });
+
+    test('upload gif', function () {
+        $_FILES['file'] = [
+            'name' => 'fixture.gif',
+            'type' => 'image/gif',
+            'tmp_name' => $this->gifPath,
+            'error' => 0,
+            'size' => filesize($this->gifPath),
+        ];
+
+        $file = new File('', false, []);
+        $file->upload();
+        expect($file->getError())->toBe('');
+        expect($file->filename)->toEndWith('.gif');
+        expect($file->getFormat())->toBe('gif');
+        expect($file->remove([$file->filename]))->toBe(1);
+    });
+
+    test('upload webp', function () {
+        $_FILES['file'] = [
+            'name' => 'fixture.webp',
+            'type' => 'image/webp',
+            'tmp_name' => $this->webpPath,
+            'error' => 0,
+            'size' => filesize($this->webpPath),
+        ];
+
+        $file = new File('', false, []);
+        $file->upload();
+        expect($file->getError())->toBe('');
+        expect($file->filename)->toEndWith('.webp');
+        expect($file->getFormat())->toBe('webp');
+        expect($file->remove([$file->filename]))->toBe(1);
+    });
+
+    test('upload avif', function () {
+        if ($this->avifPath === null) {
+            $this->markTestSkipped('AVIF not supported by this GD build');
+        }
+
+        $_FILES['file'] = [
+            'name' => 'fixture.avif',
+            'type' => 'image/avif',
+            'tmp_name' => $this->avifPath,
+            'error' => 0,
+            'size' => filesize($this->avifPath),
+        ];
+
+        $file = new File('', false, []);
+        $file->upload();
+        expect($file->getError())->toBe('');
+        expect($file->filename)->toEndWith('.avif');
+        expect($file->getFormat())->toBe('avif');
+        expect($file->remove([$file->filename]))->toBe(1);
+    });
+
+    test('rejects non image', function () {
+        $textPath = $this->uploadsDir.'/not-an-image.txt';
+        file_put_contents($textPath, 'hello');
+
+        $_FILES['file'] = [
+            'name' => 'not-an-image.txt',
+            'type' => 'text/plain',
+            'tmp_name' => $textPath,
+            'error' => 0,
+            'size' => filesize($textPath),
+        ];
+
+        $file = new File('', false, []);
+        $file->upload();
+        expect($file->getError())->toBe('Invalid file format.');
+    });
+
+    test('derived jpeg', function () {
+        $_FILES['file'] = [
+            'name' => 'empathy.jpg',
+            'type' => 'image/jpeg',
+            'tmp_name' => $this->jpegPath,
+            'error' => 0,
+            'size' => filesize($this->jpegPath),
+        ];
+
+        $file = new File('', false, []);
+        $file->upload();
+        expect($file->getError())->toBe('');
+
+        $file->create();
+        $file->makeDerived('l_', 100, 100);
+        $file->destroy($file->orig);
+        expect(file_exists($this->uploadsDir.'/l_'.$file->filename))->toBeTrue();
+        expect($file->remove([$file->filename]))->toBe(2);
+    });
+
+    test('derived png preserves extension and alpha pipeline', function () {
+        $_FILES['file'] = [
+            'name' => 'fixture.png',
+            'type' => 'image/png',
+            'tmp_name' => $this->pngPath,
+            'error' => 0,
+            'size' => filesize($this->pngPath),
+        ];
+
+        $file = new File('', false, []);
+        $file->upload();
+        expect($file->getError())->toBe('');
+        expect($file->filename)->toEndWith('.png');
+
+        $file->create();
+        $file->makeDerived('tn', 20, 20);
+        $file->destroy($file->orig);
+        expect(file_exists($this->uploadsDir.'/tn_'.$file->filename))->toBeTrue();
+        expect($file->remove([$file->filename]))->toBe(2);
+    });
+
+    test('derived gif and webp keep extension', function () {
+        foreach ([
+            ['fixture.gif', 'image/gif', $this->gifPath, '.gif'],
+            ['fixture.webp', 'image/webp', $this->webpPath, '.webp'],
+        ] as [$name, $type, $tmp, $ext]) {
+            $_FILES['file'] = [
+                'name' => $name,
+                'type' => $type,
+                'tmp_name' => $tmp,
+                'error' => 0,
+                'size' => filesize($tmp),
+            ];
+
+            $file = new File('', false, []);
+            $file->upload();
+            expect($file->getError())->toBe('');
+            expect($file->filename)->toEndWith($ext);
+
+            $file->create();
+            $file->makeDerived('tn', 20, 20);
+            $file->destroy($file->orig);
+            expect(file_exists($this->uploadsDir.'/tn_'.$file->filename))->toBeTrue();
+            expect($file->remove([$file->filename]))->toBe(2);
+        }
+    });
+
+    test('derivedPrefix normalizes trailing underscore', function () {
+        expect(Image::derivedPrefix('tn'))->toBe('tn_');
+        expect(Image::derivedPrefix('tn_'))->toBe('tn_');
+        expect(Image::derivedPrefix(''))->toBe('');
+    });
+
+    test('allowedExtensions lists raster formats', function () {
+        expect(File::allowedExtensions())->toContain('jpg', 'png', 'gif', 'webp', 'avif');
+    });
+
 });

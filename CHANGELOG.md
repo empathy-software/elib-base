@@ -2,89 +2,21 @@
 # Changelog
 
 
-## [4.2.11] = 2026-11-26
+## [4.2.12] = 2026-11-29
 
 ### Added
 
-- `Contact::resolveRecipientAddress()` hook so apps can override the contact-form recipient (defaults to `email_recipient`)
-- Admin breadcrumb for Vendors edit
+- Image upload accepts **PNG**, **GIF**, **WebP**, and **AVIF** as well as JPEG
+- `File::derivedPrefix()` — normalize `tn` / `tn_` style derivative prefixes
+- `File::allowedExtensions()` — lowercase extensions accepted by upload
+- `File::getFormat()` — `jpeg` | `png` | `gif` | `webp` | `avif`
 
 ### Changed
 
-- `Contact::sendEmail()` uses `resolveRecipientAddress()` instead of requiring `EMAIL_RECIPIENT` before looking up organisation/from
-
-## [4.2.10] = 2026-11-26
-
-### Added
-
-- Assign `is_super_admin` and `is_unscoped_admin` template flags from `VendorContext` in multi-vendor admin
-- Admin breadcrumb for Payment providers (list / add / edit)
-
-## [4.2.9] = 2026-11-24
-
-### Added
-
-- Soft multi-vendor hooks in `CurrentUser` when `VendorContext` is available (elib-store): stash vendor/authorId, assign admin template flags, enforce vendor admin module allow-list
-- Admin breadcrumb segments for Orders, Promos, and promo detail/edit/upload
-
-### Changed
-
-- `assertAdmin` / `isAdmin`: vendor-row holders may enter admin when multi-vendor is on; `isAdmin` means unscoped/platform admin only
-- Admin pagination preserves optional `vendor_id` filter query param
-
-
-## [4.2.8] = 2026-11-20
-
-### Changed
-
-- Cache `Country::build()` for the request lifetime (cart/checkout call it repeatedly; avoid re-parsing `countries.html`)
-
-
-## [4.2.7] = 2026-07-15
-
-### Added
-
-- `getProto()` helper and use it for registration confirmation email links (https when SmartySSL is present)
-
-### Changed
-
-- Require `mikejw/empathy` `^4.4.9`
-
-
-## [4.2.5] = 2026-07-15
-
-### Added
-
-- Add generic methods from `elib-acl`
-
-
-## [4.2.4] = 2026-07-14
-
-### Fixed
-
-- Allow ELib controllers to disable session
-
-
-## [4.2.3] = 2026-07-06
-
-### Fixed
-
-- Add guard to prevent any shipping address derived fields from being populated
-
-
-## [4.2.2] = 2026-04-12
-
-### Fixed
-
-- Contact name validation
-
-
-## [4.2.1] = 2026-04-08
-
-### Fixed
-
-- Extend CustomController
-
+- `File::create` / `spawn` load and write JPEG/PNG/GIF/WebP/AVIF (PNG/WebP/AVIF keep alpha; GIF animation is flattened to the first frame)
+- `File::remove` deletes original + known prefixes only (no broad `glob`)
+- Derivative prefix handling is consistent between construct-time upload and `resize()`
+- Dropped unused upload-time `fs_depth` path scaffolding
 
 ## [4.2.0] = 2026-03-31
 

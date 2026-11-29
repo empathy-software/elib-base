@@ -20,10 +20,30 @@ if (defined('MVC_TEST_MODE')) {
     }
 }
 
-
-
 class File
 {
+    /** @var array<string, string> extension (lower) → mime */
+    private const ALLOWED_TYPES = [
+        'jpg' => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'png' => 'image/png',
+        'gif' => 'image/gif',
+        'webp' => 'image/webp',
+        'avif' => 'image/avif',
+    ];
+
+    /** @var array<string, string> mime → format key */
+    private const MIME_TO_FORMAT = [
+        'image/jpeg' => 'jpeg',
+        'image/png' => 'png',
+        'image/gif' => 'gif',
+        'image/webp' => 'webp',
+        'image/avif' => 'avif',
+    ];
+
+    /** Formats that preserve alpha when resampling. */
+    private const ALPHA_FORMATS = ['png', 'webp', 'avif'];
+
     public string $error = '';
 
     public string $target = '';
@@ -32,7 +52,7 @@ class File
 
     public string $filename = '';
 
-    /** @var list<array{0: string, 1: int, 2: int}> */
+    /** @var list<array{0: string, 1: int, 2: int}> prefix without trailing _; width; height */
     public array $deriv = [];
 
     public mixed $orig = null;
@@ -45,9 +65,11 @@ class File
 
     public string $gallery = '';
 
+    /** Detected / declared image format: jpeg|png|gif|webp|avif */
+    private string $format = 'jpeg';
+
     private int $fs_depth = 0;
 
-    // taken from http://php.net/manual/en/features.file-upload.multiple.php
     /**
      * @param array<string, mixed> $file_post
      *
@@ -55,14 +77,11 @@ class File
      */
     public static function reArrayFiles(array &$file_post): array
     {
-
-
         $file_ary = [];
         $file_count = count($file_post['name']);
         $file_keys = array_keys($file_post);
 
         for ($i = 0; $i < $file_count; $i++) {
-
             foreach ($file_keys as $key) {
                 $file_ary[$i][$key] = $file_post[$key][$i];
             }
@@ -71,7 +90,22 @@ class File
         return array_values($file_ary);
     }
 
+    /**
+     * Ensure derivative filename prefix ends with exactly one underscore.
+     * Callers may pass `tn` or `tn_`.
+     */
+    public static function derivedPrefix(string $prefix): string
+    {
+        $trimmed = rtrim($prefix, '_');
 
+        return $trimmed === '' ? '' : $trimmed.'_';
+    }
+
+    /** Extensions accepted by {@see upload()} (lowercase, no dots). */
+    public static function allowedExtensions(): array
+    {
+        return array_keys(self::ALLOWED_TYPES);
+    }
 
     /**
      * @param list<array{0: string, 1: int, 2: int}> $deriv
@@ -79,31 +113,38 @@ class File
     public function __construct(string $gallery, bool $upload, array $deriv, int $fs_depth = 0)
     {
         $this->fs_depth = $fs_depth;
-
         $this->gallery = $gallery;
-        if ($this->gallery !== '') {
-            //$this->target_dir = DOC_ROOT."/public_html/img/$this->gallery/";
-            $this->target_dir = EConfig::get('DOC_ROOT').'/public_html/uploads/';
-        } else {
-            $this->target_dir = EConfig::get('DOC_ROOT').'/public_html/uploads/';
-        }
-
-        if (sizeof($deriv) < 1) {
-            $this->deriv = [['l', 800, 600],
-                                 ['tn', 200, 200],
-                                 ['mid', 500, 500]];
-        } else {
-            $this->deriv = $deriv;
-        }
+        $this->target_dir = EConfig::get('DOC_ROOT').'/public_html/uploads/';
         $this->quality = 85;
         $this->error = '';
+
+        if ($deriv === []) {
+            $this->deriv = [
+                ['l', 800, 600],
+                ['tn', 200, 200],
+                ['mid', 500, 500],
+            ];
+        } else {
+            $this->deriv = [];
+            foreach ($deriv as $item) {
+                $this->deriv[] = [
+                    rtrim((string) $item[0], '_'),
+                    (int) $item[1],
+                    (int) $item[2],
+                ];
+            }
+        }
 
         if ($upload) {
             $this->upload();
             if ($this->error === '') {
                 $this->create();
                 foreach ($this->deriv as $item) {
-                    $this->makeDerived($item[0] . '_', $item[1], $item[2]);
+                    $this->makeDerived(
+                        self::derivedPrefix($item[0]),
+                        $item[1],
+                        $item[2]
+                    );
                 }
                 $this->destroy($this->orig);
             }
@@ -124,9 +165,18 @@ class File
 
     public function create(): void
     {
-        $img = \imagecreatefromjpeg($this->target);
+        $this->format = $this->detectFormat($this->target);
+        $img = match ($this->format) {
+            'png' => \imagecreatefrompng($this->target),
+            'gif' => \imagecreatefromgif($this->target),
+            'webp' => \imagecreatefromwebp($this->target),
+            'avif' => \imagecreatefromavif($this->target),
+            default => \imagecreatefromjpeg($this->target),
+        };
         if (!$img instanceof \GdImage) {
-            throw new \RuntimeException('Could not load JPEG image: '.$this->target);
+            throw new \RuntimeException(
+                'Could not load '.$this->format.' image: '.$this->target
+            );
         }
         $this->orig = $img;
         $this->origX = imagesx($img);
@@ -135,26 +185,24 @@ class File
 
     public function makeDerived(string $prefix, int $max_width, int $max_height): void
     {
-        if ($max_width < 300 || $max_height < 300) {
-            $quality = 100;
-        } else {
-            $quality = $this->quality;
-        }
+        $quality = ($max_width < 300 || $max_height < 300)
+            ? 100
+            : $this->quality;
+
         if ($this->origX > $max_width || $this->origY > $max_height) {
             $factorX = $max_width / $this->origX;
             $factorY = $max_height / $this->origY;
-            if ($factorX < $factorY) {
-                $factor = $factorX;
-            } else {
-                $factor = $factorY;
-            }
+            $factor = min($factorX, $factorY);
         } else {
             $factor = 1;
         }
-        $newX = $this->origX * $factor;
-        $newY = $this->origY * $factor;
 
-        $this->spawn($newX, $newY, $prefix, $quality);
+        $this->spawn(
+            $this->origX * $factor,
+            $this->origY * $factor,
+            self::derivedPrefix($prefix),
+            $quality
+        );
     }
 
     /**
@@ -168,7 +216,11 @@ class File
             if ($this->filename !== '' && file_exists($this->target)) {
                 $this->create();
                 foreach ($this->deriv as $item) {
-                    $this->makeDerived($item[0], $item[1], $item[2]);
+                    $this->makeDerived(
+                        self::derivedPrefix($item[0]),
+                        $item[1],
+                        $item[2]
+                    );
                 }
                 $this->destroy($this->orig);
             }
@@ -182,14 +234,53 @@ class File
         if (!$this->orig instanceof \GdImage) {
             throw new \RuntimeException('No source image loaded');
         }
+
         $img = imagecreatetruecolor($newX, $newY);
-        imagecopyresampled($img, $this->orig, 0, 0, 0, 0, $newX, $newY, $this->origX, $this->origY);
-        $newTarget = $this->target_dir.$prefix.$this->filename;
-        imagejpeg($img, $newTarget, $quality);
+        if (!$img instanceof \GdImage) {
+            throw new \RuntimeException('Could not create resized image');
+        }
+
+        if (in_array($this->format, self::ALPHA_FORMATS, true)) {
+            imagealphablending($img, false);
+            imagesavealpha($img, true);
+            $transparent = imagecolorallocatealpha($img, 0, 0, 0, 127);
+            if ($transparent !== false) {
+                imagefilledrectangle($img, 0, 0, $newX, $newY, $transparent);
+            }
+        } elseif ($this->format === 'gif') {
+            // Preserve single-color transparency when present (animation is not kept).
+            $transparentIndex = imagecolortransparent($this->orig);
+            if ($transparentIndex >= 0) {
+                $rgb = imagecolorsforindex($this->orig, $transparentIndex);
+                $fill = imagecolorallocate($img, $rgb['red'], $rgb['green'], $rgb['blue']);
+                if ($fill !== false) {
+                    imagefill($img, 0, 0, $fill);
+                    imagecolortransparent($img, $fill);
+                }
+            }
+        }
+
+        imagecopyresampled(
+            $img,
+            $this->orig,
+            0,
+            0,
+            0,
+            0,
+            $newX,
+            $newY,
+            $this->origX,
+            $this->origY
+        );
+
+        $newTarget = $this->target_dir.self::derivedPrefix($prefix).$this->filename;
+        $this->writeImage($img, $newTarget, $quality);
         $this->destroy($img);
     }
 
     /**
+     * Remove original + known derivative prefixes (not a broad glob).
+     *
      * @param iterable<string> $files
      *
      * @return bool|int
@@ -199,40 +290,56 @@ class File
         $success_arr = [];
         $all_files = [];
 
+        $prefixes = [''];
+        foreach ($this->deriv as $item) {
+            $prefixes[] = self::derivedPrefix($item[0]);
+        }
+        foreach (['tn_', 'mid_', 'l_'] as $extra) {
+            if (!in_array($extra, $prefixes, true)) {
+                $prefixes[] = $extra;
+            }
+        }
+
         foreach ($files as $file) {
-            if ($file !== '') {
-                $file = urldecode($file);
-                $matched = glob($this->target_dir.'*'.$file);
-                $all_files = array_merge($all_files, is_array($matched) ? $matched : []);
+            $base = basename(urldecode((string) $file));
+            if ($base === '' || $base === '.' || $base === '..') {
+                continue;
+            }
+            foreach ($prefixes as $prefix) {
+                $path = $this->target_dir.$prefix.$base;
+                if (is_file($path)) {
+                    $all_files[] = $path;
+                }
             }
         }
 
         foreach ($all_files as $file) {
-            array_push($success_arr, @unlink($file));
+            $success_arr[] = @unlink($file);
+        }
+
+        if ($success_arr === []) {
+            $fileCount = 0;
+            foreach ($files as $_) {
+                $fileCount++;
+            }
+
+            return $fileCount > 0 ? 1 : 0;
         }
 
         if (in_array(false, $success_arr, true)) {
-            $success = false;
-        } else {
-            $success = sizeof($success_arr);
+            return false;
         }
 
-        // no files found to remove
-        $fileCount = 0;
-        foreach ($files as $_) {
-            $fileCount++;
-        }
-        if ($fileCount > 0 && $all_files === []) {
-            $success = 1;
-        }
-
-        return $success;
+        return count($success_arr);
     }
 
-    // does not require GD
     public function getMimeType(): string
     {
-        $imgInfo = getimagesize($_FILES['file']['tmp_name']);
+        $tmp = $_FILES['file']['tmp_name'] ?? '';
+        if (!is_string($tmp) || $tmp === '') {
+            return 'application/octet-stream';
+        }
+        $imgInfo = @getimagesize($tmp);
         if ($imgInfo === false) {
             return 'application/octet-stream';
         }
@@ -243,50 +350,58 @@ class File
     /** @phpstan-impure */
     public function upload(): void
     {
-        if ($_FILES['file']['name'] === '' || $_FILES['file']['error'] === 1) {
+        if (
+            !isset($_FILES['file']['name'], $_FILES['file']['error'])
+            || $_FILES['file']['name'] === ''
+            || $_FILES['file']['error'] === 1
+        ) {
             $this->error .= 'Problem uploading file. Empty file?';
+
+            return;
+        }
+
+        $originalName = (string) $_FILES['file']['name'];
+        $name_array = explode('.', $originalName);
+        $size = count($name_array);
+        $ext = strtolower((string) $name_array[$size - 1]);
+
+        if (!isset(self::ALLOWED_TYPES[$ext])) {
+            $this->error .= 'Invalid file format.';
+
+            return;
+        }
+
+        if (!$this->gdSupportsFormat(self::formatFromExt($ext))) {
+            $this->error .= 'Invalid file format.';
+
+            return;
+        }
+
+        $mimeType = $this->getMimeType();
+        if (self::ALLOWED_TYPES[$ext] !== $mimeType) {
+            $this->error .= 'Invalid file format.';
+
+            return;
+        }
+
+        $this->format = self::formatFromExt($ext);
+
+        if ($size > 2) {
+            $name = implode('.', array_slice($name_array, 0, -1));
         } else {
-            $name_array = explode('.', $_FILES['file']['name']);
-            $size = sizeof($name_array);
-            $ext = $name_array[$size - 1];
+            $name = $name_array[0];
+        }
 
-            /* check for jpeg */
-            $mimeType = $this->getMimeType();
+        // Keep on-disk extension lowercase for consistency (JPG → jpg).
+        $this->target = $this->target_dir.$name.'.'.$ext;
+        $i = 1;
+        while (file_exists($this->target)) {
+            $this->target = $this->target_dir.$name.'_'.$i++.'.'.$ext;
+        }
+        $this->filename = substr($this->target, strlen($this->target_dir));
 
-            if (!preg_match('/jpg|jpeg|JPG|JPEG/', $ext) || $mimeType !== 'image/jpeg') {
-                $this->error .= 'Invalid file format.';
-            } else {
-                $name = '';
-                if (sizeof($name_array) > 2) {
-                    for ($i = 0; $i < $size - 1; $i++) {
-                        $name .= $name_array[$i];
-                        if ($i + 1 !== $size - 1) {
-                            $name .= '.';
-                        }
-                    }
-                } else {
-                    $name = $name_array[0];
-                }
-
-                // new fs depth stuff
-                if ($this->fs_depth > 0) {
-                    $md_alpha_arr = str_split((string) preg_replace('/[^a-z]/', '', md5($this->filename)));
-
-                    $depth_arr = array_slice($md_alpha_arr, $this->fs_depth);
-                }
-
-                $this->target = $this->target_dir.$name.'.'.$ext;
-                // deal with duplicates
-                $i = 1;
-                while (file_exists($this->target)) {
-                    $this->target = $this->target_dir.$name.'_'.$i++.'.'.$ext;
-                }
-                $this->filename = substr($this->target, strlen($this->target_dir));
-
-                if (!move_uploaded_file($_FILES['file']['tmp_name'], $this->target)) {
-                    $this->error .= 'Internal error';
-                }
-            }
+        if (!move_uploaded_file($_FILES['file']['tmp_name'], $this->target)) {
+            $this->error .= 'Internal error';
         }
     }
 
@@ -305,10 +420,14 @@ class File
         return $this->fs_depth;
     }
 
-
     public function getError(): string
     {
         return $this->error;
+    }
+
+    public function getFormat(): string
+    {
+        return $this->format;
     }
 
     /**
@@ -319,4 +438,57 @@ class File
         return [$this->origX, $this->origY];
     }
 
+    private static function formatFromExt(string $ext): string
+    {
+        return match ($ext) {
+            'png' => 'png',
+            'gif' => 'gif',
+            'webp' => 'webp',
+            'avif' => 'avif',
+            default => 'jpeg',
+        };
+    }
+
+    private function detectFormat(string $path): string
+    {
+        $info = @getimagesize($path);
+        if (is_array($info)) {
+            $mime = (string) ($info['mime'] ?? '');
+            if (isset(self::MIME_TO_FORMAT[$mime])) {
+                return self::MIME_TO_FORMAT[$mime];
+            }
+        }
+
+        return self::formatFromExt(strtolower(pathinfo($path, PATHINFO_EXTENSION)));
+    }
+
+    private function gdSupportsFormat(string $format): bool
+    {
+        return match ($format) {
+            'png' => function_exists('imagecreatefrompng') && function_exists('imagepng'),
+            'gif' => function_exists('imagecreatefromgif') && function_exists('imagegif'),
+            'webp' => function_exists('imagecreatefromwebp') && function_exists('imagewebp'),
+            'avif' => function_exists('imagecreatefromavif') && function_exists('imageavif'),
+            default => function_exists('imagecreatefromjpeg') && function_exists('imagejpeg'),
+        };
+    }
+
+    private function writeImage(\GdImage $img, string $path, int $quality): void
+    {
+        $ok = match ($this->format) {
+            'png' => imagepng(
+                $img,
+                $path,
+                (int) max(0, min(9, (int) round((100 - $quality) / 10)))
+            ),
+            'gif' => imagegif($img, $path),
+            'webp' => imagewebp($img, $path, max(0, min(100, $quality))),
+            'avif' => imageavif($img, $path, max(0, min(100, $quality))),
+            default => imagejpeg($img, $path, max(0, min(100, $quality))),
+        };
+
+        if ($ok === false) {
+            throw new \RuntimeException('Could not write '.$this->format.' image: '.$path);
+        }
+    }
 }
