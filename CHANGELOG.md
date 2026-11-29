@@ -2,6 +2,17 @@
 # Changelog
 
 
+## [4.2.13] = 2026-11-29
+
+### Added
+
+- `File::slugifyBasename()` — sanitize upload basenames to `[A-Za-z0-9._-]`
+
+### Changed
+
+- `File::upload()` strips path components and slugifies the on-disk basename (extension still mime-checked)
+
+
 ## [4.2.12] = 2026-11-29
 
 ### Added

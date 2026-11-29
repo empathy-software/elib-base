@@ -108,6 +108,20 @@ class File
     }
 
     /**
+     * Safe on-disk basename (no path separators / odd characters).
+     * Keeps letters, digits, dot, underscore, hyphen; empty → `upload`.
+     */
+    public static function slugifyBasename(string $name): string
+    {
+        $name = str_replace(["\0", '/', '\\'], '', $name);
+        $name = preg_replace('/[^A-Za-z0-9._-]+/', '_', $name) ?? '';
+        $name = preg_replace('/_+/', '_', $name) ?? '';
+        $name = trim($name, '._-');
+
+        return $name === '' ? 'upload' : $name;
+    }
+
+    /**
      * @param list<array{0: string, 1: int, 2: int}> $deriv
      */
     public function __construct(string $gallery, bool $upload, array $deriv, int $fs_depth = 0)
@@ -360,7 +374,8 @@ class File
             return;
         }
 
-        $originalName = (string) $_FILES['file']['name'];
+        // Client "name" can include paths or odd characters — never trust it on disk.
+        $originalName = basename(str_replace("\0", '', (string) $_FILES['file']['name']));
         $name_array = explode('.', $originalName);
         $size = count($name_array);
         $ext = strtolower((string) $name_array[$size - 1]);
@@ -391,6 +406,7 @@ class File
         } else {
             $name = $name_array[0];
         }
+        $name = self::slugifyBasename($name);
 
         // Keep on-disk extension lowercase for consistency (JPG → jpg).
         $this->target = $this->target_dir.$name.'.'.$ext;

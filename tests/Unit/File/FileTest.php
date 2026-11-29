@@ -245,4 +245,29 @@ describe('ELib File', function () {
         expect(File::allowedExtensions())->toContain('jpg', 'png', 'gif', 'webp', 'avif');
     });
 
+    test('slugifyBasename strips unsafe characters', function () {
+        expect(File::slugifyBasename('veil 2026'))->toBe('veil_2026');
+        expect(File::slugifyBasename('../evil<script>'))->toBe('evil_script');
+        expect(File::slugifyBasename('my_pic-1'))->toBe('my_pic-1');
+        expect(File::slugifyBasename('...'))->toBe('upload');
+        expect(File::slugifyBasename(''))->toBe('upload');
+    });
+
+    test('upload slugifies weird client filenames', function () {
+        $_FILES['file'] = [
+            'name' => '../../veil 2026<script>.jpg',
+            'type' => 'image/jpeg',
+            'tmp_name' => $this->jpegPath,
+            'error' => 0,
+            'size' => filesize($this->jpegPath),
+        ];
+
+        $file = new File('', false, []);
+        $file->upload();
+        expect($file->getError())->toBe('');
+        expect($file->filename)->toBe('veil_2026_script.jpg');
+        expect(file_exists($this->uploadsDir.'/'.$file->filename))->toBeTrue();
+        expect($file->remove([$file->filename]))->toBe(1);
+    });
+
 });
