@@ -2,6 +2,21 @@
 # Changelog
 
 
+## [4.3.0] = 2026-11-30
+
+### Added
+
+- `File\StoragePath` — shared nested upload directories (`{category}/{h0}/{h1}/{h2}/…`) and `withDerivedPrefix()` so `tn_` / `mid_` apply to the basename only
+- Smarty modifier helper `StoragePath::smartyUploadDerived` (register as `upload_derived`)
+
+### Changed
+
+- `File` / `Image` uploads default to nested paths under `uploads/{gallery|images}/…` (`fs_depth` default 3; pass `0` for flat)
+- `File::spawn` / `remove` understand nested relatives; derivatives live beside the original (`dir/tn_file.jpg`)
+- `File\Upload` uses the same nesting (default category `audio`); optional category / allowed extensions / depth
+- `File::getFile()` encodes each path segment without turning `/` into `%2F`
+
+
 ## [4.2.16] = 2026-11-29
 
 ### Fixed

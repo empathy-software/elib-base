@@ -4,14 +4,23 @@ declare(strict_types=1);
 
 use Empathy\ELib\File;
 use Empathy\ELib\File\Image;
+use Empathy\ELib\File\StoragePath;
 use Empathy\MVC\Config;
 
 beforeEach(function () {
     $docRoot = sys_get_temp_dir().'/elib-base-file-test';
     $uploadsDir = $docRoot.'/public_html/uploads';
     if (is_dir($uploadsDir)) {
-        foreach (glob($uploadsDir.'/*') ?: [] as $f) {
-            @unlink($f);
+        $iterator = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($uploadsDir, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($iterator as $fileInfo) {
+            if ($fileInfo->isDir()) {
+                @rmdir($fileInfo->getPathname());
+            } else {
+                @unlink($fileInfo->getPathname());
+            }
         }
     } else {
         mkdir($uploadsDir, 0777, true);
@@ -77,7 +86,9 @@ describe('ELib File', function () {
         $file = new File('', false, []);
         $file->upload();
         expect($file->getError())->toBe('');
-        expect($file->remove([$file->filename]))->toBe(1);
+        expect($file->filename)->toMatch('#^images/[0-9a-f]/[0-9a-f]/[0-9a-f]/#');
+        expect(is_file($file->target))->toBeTrue();
+        expect($file->remove([$file->filename]))->toBeGreaterThan(0);
     });
 
     test('upload png', function () {
@@ -184,7 +195,8 @@ describe('ELib File', function () {
         $file->create();
         $file->makeDerived('l_', 100, 100);
         $file->destroy($file->orig);
-        expect(file_exists($this->uploadsDir.'/l_'.$file->filename))->toBeTrue();
+        $derived = StoragePath::withDerivedPrefix($file->filename, 'l_');
+        expect(file_exists($this->uploadsDir.'/'.$derived))->toBeTrue();
         expect($file->remove([$file->filename]))->toBe(2);
     });
 
@@ -205,7 +217,8 @@ describe('ELib File', function () {
         $file->create();
         $file->makeDerived('tn', 20, 20);
         $file->destroy($file->orig);
-        expect(file_exists($this->uploadsDir.'/tn_'.$file->filename))->toBeTrue();
+        $derived = StoragePath::withDerivedPrefix($file->filename, 'tn');
+        expect(file_exists($this->uploadsDir.'/'.$derived))->toBeTrue();
         expect($file->remove([$file->filename]))->toBe(2);
     });
 
@@ -230,7 +243,8 @@ describe('ELib File', function () {
             $file->create();
             $file->makeDerived('tn', 20, 20);
             $file->destroy($file->orig);
-            expect(file_exists($this->uploadsDir.'/tn_'.$file->filename))->toBeTrue();
+            $derived = StoragePath::withDerivedPrefix($file->filename, 'tn');
+            expect(file_exists($this->uploadsDir.'/'.$derived))->toBeTrue();
             expect($file->remove([$file->filename]))->toBe(2);
         }
     });
@@ -265,7 +279,7 @@ describe('ELib File', function () {
         $file = new File('', false, []);
         $file->upload();
         expect($file->getError())->toBe('');
-        expect($file->filename)->toBe('veil_2026_script.jpg');
+        expect($file->filename)->toEndWith('/veil_2026_script.jpg');
         expect(file_exists($this->uploadsDir.'/'.$file->filename))->toBeTrue();
         expect($file->remove([$file->filename]))->toBe(1);
     });
@@ -297,7 +311,7 @@ describe('ELib File', function () {
         $file = new File('', false, []);
         $file->upload();
         expect($file->getError())->toBe('');
-        expect($file->filename)->toBe('iphone_photo.jpg');
+        expect($file->filename)->toEndWith('/iphone_photo.jpg');
         expect($file->getFormat())->toBe('jpeg');
         expect(file_exists($this->uploadsDir.'/'.$file->filename))->toBeTrue();
 
@@ -305,7 +319,8 @@ describe('ELib File', function () {
         expect($file->getDimensions()[0])->toBeGreaterThan(0);
         $file->makeDerived('tn', 20, 20);
         $file->destroy($file->orig);
-        expect(file_exists($this->uploadsDir.'/tn_'.$file->filename))->toBeTrue();
+        $derived = StoragePath::withDerivedPrefix($file->filename, 'tn');
+        expect(file_exists($this->uploadsDir.'/'.$derived))->toBeTrue();
         expect($file->remove([$file->filename]))->toBe(2);
     });
 

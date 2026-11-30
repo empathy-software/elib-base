@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Empathy\ELib;
 
+use Empathy\ELib\File\StoragePath;
 use Empathy\MVC\Config as EConfig;
 
 // overrides for testing purposes
@@ -138,10 +139,15 @@ class File
 
     /**
      * @param list<array{0: string, 1: int, 2: int}> $deriv
+     * @param int $fs_depth nested shard depth under uploads/{gallery|images}/… (0 = flat)
      */
-    public function __construct(string $gallery, bool $upload, array $deriv, int $fs_depth = 0)
-    {
-        $this->fs_depth = $fs_depth;
+    public function __construct(
+        string $gallery,
+        bool $upload,
+        array $deriv,
+        int $fs_depth = StoragePath::DEFAULT_DEPTH
+    ) {
+        $this->fs_depth = max(0, $fs_depth);
         $this->gallery = $gallery;
         $this->target_dir = EConfig::get('DOC_ROOT').'/public_html/uploads/';
         $this->quality = 85;
@@ -302,7 +308,12 @@ class File
             $this->origY
         );
 
-        $newTarget = $this->target_dir.self::derivedPrefix($prefix).$this->filename;
+        $rel = StoragePath::withDerivedPrefix($this->filename, self::derivedPrefix($prefix));
+        $newTarget = $this->target_dir.$rel;
+        $parent = dirname($newTarget);
+        if ($parent !== '' && $parent !== '.' && !is_dir($parent)) {
+            mkdir($parent, 0755, true);
+        }
         $this->writeImage($img, $newTarget, $quality);
         $this->destroy($img);
     }
@@ -330,12 +341,18 @@ class File
         }
 
         foreach ($files as $file) {
-            $base = basename(urldecode((string) $file));
-            if ($base === '' || $base === '.' || $base === '..') {
+            $relative = StoragePath::normalizeRelative(urldecode((string) $file));
+            if ($relative === '') {
                 continue;
             }
             foreach ($prefixes as $prefix) {
-                $path = $this->target_dir.$prefix.$base;
+                $candidate = $prefix === ''
+                    ? $relative
+                    : StoragePath::withDerivedPrefix($relative, $prefix);
+                if ($candidate === '') {
+                    continue;
+                }
+                $path = $this->target_dir.$candidate;
                 if (is_file($path)) {
                     $all_files[] = $path;
                 }
@@ -456,14 +473,35 @@ class File
         $name = self::slugifyBasename($name);
 
         // Keep on-disk extension lowercase for consistency (JPG → jpg).
-        $this->target = $this->target_dir.$name.'.'.$diskExt;
+        $tmp = (string) $_FILES['file']['tmp_name'];
+        $leaf = $name.'.'.$diskExt;
+        $seed = is_file($tmp) ? (string) (md5_file($tmp) ?: $leaf) : $leaf;
+        $dirRelative = '';
+        if ($this->fs_depth > 0) {
+            $category = $this->gallery !== ''
+                ? StoragePath::sanitizeCategory($this->gallery)
+                : 'images';
+            if ($category === '') {
+                $category = 'images';
+            }
+            $dirRelative = StoragePath::nestedDir($category, $seed, $this->fs_depth);
+            try {
+                StoragePath::ensureDirectory($this->target_dir, $dirRelative);
+            } catch (\Throwable $e) {
+                $this->error .= 'Internal error';
+
+                return;
+            }
+        }
+
+        $this->target = $this->target_dir.$dirRelative.$leaf;
         $i = 1;
         while (file_exists($this->target)) {
-            $this->target = $this->target_dir.$name.'_'.$i++.'.'.$diskExt;
+            $leaf = $name.'_'.$i++.'.'.$diskExt;
+            $this->target = $this->target_dir.$dirRelative.$leaf;
         }
         $this->filename = substr($this->target, strlen($this->target_dir));
 
-        $tmp = (string) $_FILES['file']['tmp_name'];
         if ($isHeic) {
             if (!$this->convertHeicToJpeg($tmp, $this->target)) {
                 $this->error .= 'Internal error';
@@ -478,7 +516,10 @@ class File
 
     public function getFile(): string
     {
-        return rawurlencode($this->filename);
+        // Encode each path segment; keep slashes so nested relatives stay usable.
+        $parts = explode('/', str_replace('\\', '/', $this->filename));
+
+        return implode('/', array_map('rawurlencode', $parts));
     }
 
     public function getFileEncoded(): string

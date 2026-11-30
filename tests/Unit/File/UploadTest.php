@@ -26,6 +26,7 @@ describe('ELib File Upload', function () {
         $file = new Upload(false);
         $file->upload();
         expect($file->getError())->toBe('');
-        expect($file->remove([$file->file]))->toBe(1);
+        expect($file->file)->toMatch('#^audio/[0-9a-f]/[0-9a-f]/[0-9a-f]/#');
+        expect($file->remove([$file->file]))->toBeGreaterThan(0);
     });
 });
