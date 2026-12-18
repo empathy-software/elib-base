@@ -2,6 +2,14 @@
 # Changelog
 
 
+## [4.3.1] = 2026-12-18
+
+### Changed
+
+- Docs: prefer bdcli quickstart over hand-run Ansible; on-site `/docs/...` links
+- Docs: Prism-friendly `language-*` code fences in getting started
+
+
 ## [4.3.0] = 2026-11-30
 
 ### Added

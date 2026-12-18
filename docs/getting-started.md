@@ -5,29 +5,29 @@ ELib Base
 
 Requirements
 ---
-* MySQL (If you are using [base-docker](/docs/base-docker/) this is made available to you).
+* MySQL (If you are using [bdcli](/docs/bdcli/README.md) / [Base Docker](/docs/base-docker/README.md) this is made available to you).
 
 
 Setup
 ---
 
 
-##### Base-Docker Quick start command
+##### bdcli quickstart
 
-(Bootstrap a running Empathy project with elib-base installed and initialized).
+Bootstrap a running Empathy project with elib-base installed and initialized:
 
-<pre><code class="lang-bash">cd ./ansible
-ansible-playbook ../main.yml -e "op=qs cb=backend-demo tpl=elib-base"
+<pre><code class="language-bash">bdcli qs --cb backend-demo --tpl elib-base
 </code></pre>
+
+See the [bdcli README](/docs/bdcli/README.md) for install and other commands.
 
 ##### Manual setup
 
-Follow the instructions in the Empathy "[getting-started.md](/docs/empathy/docs/getting-started.md)" documentation:
+Follow the instructions in the Empathy [getting started](/docs/empathy/docs/getting-started.md) documentation.
 
+However use the following `composer.json` configuration:
 
-Hower use the following `composer.json` configuration:
-
-<pre><code class="lang-vim">{
+<pre><code class="language-json">{
     "require": {
         "mikejw/elib-base": "dev-master"
     },
@@ -48,7 +48,7 @@ three utility CLI commands and three files you may have in your project at any g
 
 The three files:
 
-<pre><code class="lang-vim">/setup.sql
+<pre><code class="language-text">/setup.sql
 /inserts.sql
 /dump.sql
 </code></pre>
@@ -56,19 +56,19 @@ The three files:
 
 The three commands:
 
-<pre><code class="lang-bash">php ./vendor/bin/empathy --mysql setup
+<pre><code class="language-bash">php ./vendor/bin/empathy --mysql setup
 </code></pre>
 
 This "instantiates" your database with the required schema (from `setup.sql`) and optional initial database fixtures
 (from `inserts.sql`).
 
-<pre><code class="lang-bash">php ./vendor/bin/empathy --mysql dump
+<pre><code class="language-bash">php ./vendor/bin/empathy --mysql dump
 </code></pre>
 
 This saves a database dump file called `/dump.sql` of the database data, where table structure information is not 
 included.
 
-<pre><code class="lang-bash">php ./vendor/bin/empathy --mysql populate
+<pre><code class="language-bash">php ./vendor/bin/empathy --mysql populate
 </code></pre>
 
 
@@ -82,12 +82,12 @@ Database Setup
 ---
 
 Add database config settings to `/config.yml`. (db_server, db_user, db_pass, db_name.) 
-If you are using "base-docker" the default settings will be fine.
+If you are using bdcli / Base Docker the default settings will be fine.
 (Here, the database will be called 'project'.) 
 
 Create a file called `/setup.sql` for the data definitions and add the following to the top of the file:
 
-<pre><code class="lang-sql">DROP DATABASE IF EXISTS project;
+<pre><code class="language-sql">DROP DATABASE IF EXISTS project;
 CREATE DATABASE project;
 USE project;
 </code></pre>
@@ -97,13 +97,13 @@ Next copy the contents of `./vendor/mikejw/elib-base/dd.sql` to this file at the
 Between the first chunk of code (after "USE project;") and before the `CREATE` table blocks 
 create the SQL statement to drop these tables:
 
-<pre><code class="lang-sql">DROP TABLE IF EXISTS user, contact, shippingaddr;
+<pre><code class="language-sql">DROP TABLE IF EXISTS user, contact, shippingaddr;
 </code></pre>
 
 
 Next create a file called `inserts.sql` for data manipulation and add at the top:
 
-<pre><code class="lang-sql">use project;
+<pre><code class="language-sql">use project;
 </code></pre>
 
 
@@ -118,7 +118,7 @@ encrypted password and place it in as the fifth argument to the `INSERT` stateme
 
 Run the following from the command line (you may need to connect to the Docker app container first):
 
-<pre><code class="lang-bash">php ./vendor/bin/empathy --gen_password yourpassword
+<pre><code class="language-bash">php ./vendor/bin/empathy --gen_password yourpassword
 </code></pre>
 
 Copy the output and paste it into the `inserts.sql` file in place of the existing password hash.
@@ -126,12 +126,12 @@ Copy the output and paste it into the `inserts.sql` file in place of the existin
 
 Initialise the database with:
 
-<pre><code class="lang-bash">php ./vendor/bin/empathy --mysql setup
+<pre><code class="language-bash">php ./vendor/bin/empathy --mysql setup
 </code></pre>
 
-Or if using "base-docker":
+Or if using bdcli / Base Docker:
 
-<pre><code class="lang-bash">docker-compose exec app php ./vendor/bin/empathy --mysql setup
+<pre><code class="language-bash">bdcli empathy --mysql setup
 </code></pre>
 
 
@@ -147,14 +147,14 @@ files within the elib-base repo.
 
 Generate the default application controllers (from the root dir) with:
 
-<pre><code class="lang-bash">php ./vendor/bin/empathy --inst_mod admin
+<pre><code class="language-bash">php ./vendor/bin/empathy --inst_mod admin
 php ./vendor/bin/empathy --inst_mod user
 </code></pre>
 
 
 Finally, change the `use_elib` boot options setting in your `/config.yml` to true.
 
-<pre><code class="lang-yml">use_elib: true
+<pre><code class="language-yaml">use_elib: true
 </code></pre>
 
 

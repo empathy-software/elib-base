@@ -10,7 +10,12 @@ the essential plumbing for an application with authenticated users and a default
 area.  Other Empathy extensions build on elib-base to provide blogging, CMS functionality etc with corresponding
 admin user flows.
 
-Refer to [getting-started.md](./docs/getting-started.md) to read about the initial setup of Elib-Base.
+Refer to [getting started](/docs/elib-base/docs/getting-started.md) for initial setup.
+
+For a running stack with elib-base already wired up, use [bdcli](/docs/bdcli/README.md):
+
+<pre><code class="language-bash">bdcli qs --cb backend-demo --tpl elib-base
+</code></pre>
 
 
 
